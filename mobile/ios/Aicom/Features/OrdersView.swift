@@ -104,7 +104,7 @@ struct OrderDetailView: View {
         }
         .refreshable { await model.load() }
         .background(Theme.ground.ignoresSafeArea())
-        .navigationTitle(model.detail.map { "Order #\($0.order.number)" } ?? "Order")
+        .navigationTitle(Text(verbatim: model.detail.map { "Order #\($0.order.number)" } ?? "Order"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
         .alert("Refund", isPresented: $showRefund) {
