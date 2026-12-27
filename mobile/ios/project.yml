@@ -1,0 +1,75 @@
+# XcodeGen spec. CI generates the Xcode project (`xcodegen generate`) on a GitHub macOS runner; see
+# .github/workflows/ios.yml at the repository root. The server address comes from the AICOM_HOST build setting
+# (a CI secret) or is typed at sign-in; it is never in the source.
+name: Aicom
+options:
+  bundleIdPrefix: com.doc3321
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+packages:
+  AicomCore:
+    path: Core
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: "$(AICOM_TEAM_ID)"
+    AICOM_HOST: ""
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    SWIFT_STRICT_CONCURRENCY: minimal
+  configs:
+    # The UI-test fixtures (Aicom/App/Fixtures.swift) compile only with DEBUG; the workflow checks Release has none.
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+    Release:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: ""
+targets:
+  Aicom:
+    type: application
+    platform: iOS
+    sources: [Aicom]
+    dependencies:
+      - package: AicomCore
+    info:
+      path: Aicom/Info.plist
+      properties:
+        CFBundleDisplayName: AICOM
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
+        AicomBaseURL: "https://$(AICOM_HOST)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.doc3321.aicom
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  AicomUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AicomUITests]
+    dependencies:
+      - target: Aicom
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.doc3321.aicom.uitests
+        TEST_TARGET_NAME: Aicom
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Aicom:
+    build:
+      targets:
+        Aicom: all
+        AicomUITests: [test]
+    test:
+      config: Debug
+      targets: [AicomUITests]
+    archive:
+      config: Release

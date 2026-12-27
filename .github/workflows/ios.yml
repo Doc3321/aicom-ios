@@ -1,0 +1,176 @@
+name: iOS
+
+# Public build-only mirror of Doc3321/Aicom mobile/ios (source of truth is private). Runs on every push to main and
+# manually. Modelled on Doc3321/jarvis-ios.
+# Without "testflight" it proves the app builds, runs the unit and UI tests and checks an unsigned Release archive.
+# With "testflight" it also signs with the App Store Connect API key and uploads the build to TestFlight.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: "Sign and upload to TestFlight"
+        type: boolean
+        default: false
+      skip_ui_tests:
+        description: "Skip the UI tests (lets a TestFlight upload go ahead without waiting for them)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+# App Store Connect requires the iOS 27 SDK for uploads from April 2027 (ITMS-90725). Xcode 27 ships on the
+# `xcode-27` runner label (the macos-26 image has only Xcode 26), as in jarvis-ios.
+env:
+  XCODE_VERSION: "27.1"
+  MIN_IOS_SDK: "27"
+
+defaults:
+  run:
+    working-directory: mobile/ios
+
+jobs:
+  core:
+    name: Core unit tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        working-directory: mobile/ios/Core
+        run: swift test
+
+  ui:
+    name: Build + UI tests (simulator)
+    if: ${{ !inputs.skip_ui_tests }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode (pinned) + SDK preflight
+        run: bash scripts/xcode-preflight.sh
+      - name: Generate project
+        run: brew install xcodegen >/dev/null && xcodegen generate
+      - name: Pick and start the simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];c=[x for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")];c.sort(key=lambda x:("Pro" not in x["name"],x["name"]));print(c[0]["udid"])')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"; xcrun simctl boot "$UDID" || true
+      - name: Build the app and its tests
+        run: |
+          mkdir -p build
+          xcodebuild build-for-testing -project Aicom.xcodeproj -scheme Aicom -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/dd COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO AICOM_TEAM_ID= > build/xcodebuild.log 2>&1 || { grep -E "error:" build/xcodebuild.log | sort -u | head -80; exit 1; }
+      - name: Run the UI tests
+        timeout-minutes: 30
+        run: |
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
+          xcodebuild test-without-building -project Aicom.xcodeproj -scheme Aicom -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/dd -resultBundlePath build/Tests.xcresult -collect-test-diagnostics never \
+            -parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 2 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 \
+            CODE_SIGNING_ALLOWED=NO AICOM_TEAM_ID= > build/tests.log 2>&1 || true
+          grep -E "error:|Test Case .*(passed|failed)|\*\* TEST" build/tests.log | cut -c1-300 | tail -40
+          for t in $(grep -oE "func test[A-Za-z0-9_]+" AicomUITests/*.swift | awk '{print $2}'); do
+            grep -qE "Test Case .*$t\]' passed" build/tests.log || { echo "$t did not pass"; exit 1; }
+          done
+      - name: Export screenshots
+        if: always()
+        run: |
+          mkdir -p build/shots
+          xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/shots >/dev/null 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshots
+          path: |
+            mobile/ios/build/shots
+            mobile/ios/build/*.log
+          retention-days: 14
+
+  archive:
+    name: Release archive + SDK check
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode (pinned) + SDK preflight
+        run: bash scripts/xcode-preflight.sh
+      - name: Generate project
+        run: brew install xcodegen >/dev/null && xcodegen generate
+      - name: Release archive (unsigned, never uploaded) + SDK check
+        run: |
+          mkdir -p build
+          xcodebuild archive -project Aicom.xcodeproj -scheme Aicom -configuration Release -destination "generic/platform=iOS" \
+            -archivePath build/Check.xcarchive CODE_SIGNING_ALLOWED=NO AICOM_TEAM_ID= > build/archive.log 2>&1 || { grep -E "error:" build/archive.log | sort -u | head -80; exit 1; }
+          bash scripts/check-archive-sdk.sh build/Check.xcarchive
+      - name: Release build carries no UI-test fixtures
+        run: |
+          app=$(find build/Check.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print -quit)
+          if strings "$app/Aicom" | grep -q "Not available in the UI test fixtures"; then echo "::error::Fixtures leaked into Release"; exit 1; fi
+
+  testflight:
+    name: Sign + upload to TestFlight
+    needs: [core, ui, archive]
+    # A skipped ui job (skip_ui_tests) is fine; a failed or cancelled one still blocks the upload.
+    if: ${{ !cancelled() && inputs.testflight && needs.core.result == 'success' && needs.archive.result == 'success' && (needs.ui.result == 'success' || needs.ui.result == 'skipped') }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      AICOM_HOST: ${{ secrets.AICOM_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode (pinned) + SDK preflight
+        run: bash scripts/xcode-preflight.sh
+      - name: App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$ASC_KEY_P8" ] || { echo "Missing secrets ASC_KEY_ID / ASC_ISSUER_ID / APPLE_TEAM_ID / ASC_KEY_P8"; exit 1; }
+          [ -n "$AICOM_HOST" ] || echo "::warning::AICOM_HOST is not set: the app will ask for the server address at sign-in."
+          mkdir -p ~/private_keys && printf '%s' "$ASC_KEY_P8" > ~/private_keys/AuthKey_${ASC_KEY_ID}.p8
+      - name: Snapshot development certificates
+        run: python3 scripts/asc-certs.py snapshot build-certs.json || true
+      - name: Generate project
+        run: brew install xcodegen >/dev/null && xcodegen generate
+      - name: Archive (signed, automatic signing via API key)
+        run: |
+          set -o pipefail
+          xcodebuild archive -project Aicom.xcodeproj -scheme Aicom -configuration Release -destination "generic/platform=iOS" \
+            -archivePath build/Aicom.xcarchive -allowProvisioningUpdates \
+            -authenticationKeyPath ~/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            AICOM_TEAM_ID="$APPLE_TEAM_ID" AICOM_HOST="$AICOM_HOST" CURRENT_PROJECT_VERSION="${{ github.run_number }}" | xcbeautify
+      - name: Check the archived app's SDK
+        run: bash scripts/check-archive-sdk.sh build/Aicom.xcarchive
+      - name: Upload to TestFlight
+        run: |
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+          set -o pipefail
+          xcodebuild -exportArchive -archivePath build/Aicom.xcarchive -exportOptionsPlist build/ExportOptions.plist -exportPath build/export \
+            -allowProvisioningUpdates -authenticationKeyPath ~/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | xcbeautify
+      - name: Revoke this run's development certificate
+        if: always()
+        run: python3 scripts/asc-certs.py cleanup build-certs.json || true
+      - name: Clean up key
+        if: always()
+        run: rm -rf ~/private_keys
