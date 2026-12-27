@@ -57,13 +57,20 @@ final class FlowTests: XCTestCase {
         e.typeText(text)
     }
 
+    /// Types into the field the keyboard's Next key moved to: it must not need a tap, the keyboard may cover where it was.
+    private func typeNext(_ e: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: e)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed, "Next did not reach \(e)", file: file, line: line)
+        e.typeText(text)
+    }
+
     func test01_SignIn() {
         let app = launch(signedIn: false)
         // The server field is already filled from the last session (the fixtures' https://aicom.example).
         waitFor(id(app, "server"))
         shot(app, "01-sign-in")
-        type(id(app, "email"), "owner@aicom.local")
-        type(id(app, "password"), "a long dev password")
+        type(id(app, "email"), "owner@aicom.local\n")
+        typeNext(id(app, "password"), "a long dev password\n")
         id(app, "signIn").tap()
         waitFor(app.tabBars.buttons["Stores"])
         waitFor(label(app, "Fold"))
@@ -74,9 +81,9 @@ final class FlowTests: XCTestCase {
         let app = launch(signedIn: false)
         waitFor(id(app, "server"))
         app.segmentedControls.buttons["Request access"].tap()
-        type(id(app, "name"), "Dana Levi")
-        type(id(app, "requestEmail"), "dana@example.com")
-        type(id(app, "requestPassword"), "green kettles sing loudly")
+        type(id(app, "name"), "Dana Levi\n")
+        typeNext(id(app, "requestEmail"), "dana@example.com\n")
+        typeNext(id(app, "requestPassword"), "green kettles sing loudly\n")
         id(app, "requestAccess").tap()
         waitFor(label(app, "Request sent."))
         shot(app, "03-request-access")

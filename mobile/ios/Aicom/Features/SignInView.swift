@@ -13,6 +13,7 @@ struct SignInView: View {
     @State private var name = ""
     @State private var token = ""
     @State private var requested = false
+    @FocusState private var field: String?
 
     var body: some View {
         ScrollView {
@@ -55,8 +56,8 @@ struct SignInView: View {
 
     private var passwordForm: some View {
         VStack(alignment: .leading, spacing: Theme.s5) {
-            LabeledField(label: "Email", text: $email, content: .username, keyboard: .emailAddress, identifier: "email")
-            LabeledField(label: "Password", text: $password, secure: true, content: .password, identifier: "password")
+            LabeledField(label: "Email", text: $email, content: .username, keyboard: .emailAddress, identifier: "email", next: "password", form: $field)
+            LabeledField(label: "Password", text: $password, secure: true, content: .password, identifier: "password", form: $field)
             Button {
                 Task { await session.signIn(server: server, email: email, password: password) }
             } label: {
@@ -98,9 +99,9 @@ struct SignInView: View {
                     Button("Back to sign in") { mode = .password }.buttonStyle(.quietSmall)
                 }
             } else {
-                LabeledField(label: "Your name", text: $name, content: .name, identifier: "name")
-                LabeledField(label: "Email", text: $email, content: .username, keyboard: .emailAddress, identifier: "requestEmail")
-                LabeledField(label: "Password", text: $password, secure: true, content: .newPassword, identifier: "requestPassword")
+                LabeledField(label: "Your name", text: $name, content: .name, identifier: "name", next: "requestEmail", form: $field)
+                LabeledField(label: "Email", text: $email, content: .username, keyboard: .emailAddress, identifier: "requestEmail", next: "requestPassword", form: $field)
+                LabeledField(label: "Password", text: $password, secure: true, content: .newPassword, identifier: "requestPassword", form: $field)
                 Text("At least \(AccessRequestForm.minPasswordLength) characters. A short sentence works well.")
                     .font(Theme.small()).foregroundStyle(Theme.subtle)
                 Button {

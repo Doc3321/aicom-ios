@@ -215,6 +215,9 @@ struct LabeledField: View {
     var content: UITextContentType?
     var keyboard: UIKeyboardType = .default
     var identifier: String
+    /// In a form: Next on the keyboard moves to this field, which also scrolls it out from under the keyboard.
+    var next: String?
+    var form: FocusState<String?>.Binding?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -232,6 +235,9 @@ struct LabeledField: View {
             .textContentType(content)
             .autocorrectionDisabled(secure || keyboard != .default)
             .focused($focused)
+            .modifier(FormFocus(form: form, identifier: identifier))
+            .submitLabel(next == nil ? .done : .next)
+            .onSubmit { form?.wrappedValue = next }
             .font(Theme.body())
             .foregroundStyle(Theme.text)
             .padding(.horizontal, Theme.s3)
@@ -240,6 +246,15 @@ struct LabeledField: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(focused ? Theme.focus : Theme.hairline, lineWidth: focused ? 2 : 1))
             .accessibilityIdentifier(identifier)
         }
+    }
+}
+
+private struct FormFocus: ViewModifier {
+    let form: FocusState<String?>.Binding?
+    let identifier: String
+
+    func body(content: Content) -> some View {
+        if let form { content.focused(form, equals: identifier) } else { content }
     }
 }
 
