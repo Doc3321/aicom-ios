@@ -1,9 +1,12 @@
 name: iOS
 
-# Manual only: Actions → iOS → Run workflow. Modelled on Doc3321/jarvis-ios.
+# Public build-only mirror of Doc3321/Aicom mobile/ios (source of truth is private). Runs on every push to main and
+# manually. Modelled on Doc3321/jarvis-ios.
 # Without "testflight" it proves the app builds, runs the unit and UI tests and checks an unsigned Release archive.
 # With "testflight" it also signs with the App Store Connect API key and uploads the build to TestFlight.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       testflight:
@@ -45,20 +48,29 @@ jobs:
         run: swift test
 
   ui:
-    name: Build + UI tests (simulator)
+    name: UI tests (${{ matrix.test }})
     if: ${{ !inputs.skip_ui_tests }}
     # Xcode 26 machines are plentiful; Xcode 27 ones are few and slow. What is uploaded is built with 27.
     runs-on: macos-26
     env:
       XCODE_VERSION: "26.6"
       MIN_IOS_SDK: "26"
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [test01_SignIn, test02_RequestAccess, test03_StoreStages, test04_ApprovalsAndOrders, test05_InboxAndSettings]
     steps:
       - uses: actions/checkout@v4
       - name: Xcode (pinned) + SDK preflight
         run: bash scripts/xcode-preflight.sh
       - name: Generate project
         run: brew install xcodegen >/dev/null && xcodegen generate
+      - name: Every test has its own job
+        run: |
+          for t in $(grep -ohE "func test[A-Za-z0-9_]+" AicomUITests/*.swift | awk '{print $2}'); do
+            grep -q "$t" "$GITHUB_WORKSPACE/.github/workflows/ios.yml" || { echo "::error::$t is not in the list of UI test jobs"; exit 1; }
+          done
       - name: Pick and start the simulator
         id: sim
         run: |
@@ -70,19 +82,17 @@ jobs:
           xcodebuild build-for-testing -project Aicom.xcodeproj -scheme Aicom -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/dd COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO AICOM_TEAM_ID= > build/xcodebuild.log 2>&1 || { grep -E "error:" build/xcodebuild.log | sort -u | head -80; exit 1; }
       - name: Run the UI tests
-        timeout-minutes: 30
+        timeout-minutes: 40
         run: |
           xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
           xcrun simctl spawn "${{ steps.sim.outputs.udid }}" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
           xcodebuild test-without-building -project Aicom.xcodeproj -scheme Aicom -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build/dd -resultBundlePath build/Tests.xcresult -collect-test-diagnostics never \
+            -derivedDataPath build/dd -resultBundlePath build/Tests.xcresult -collect-test-diagnostics never "-only-testing:AicomUITests/FlowTests/${{ matrix.test }}" \
             -parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 2 \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 \
             CODE_SIGNING_ALLOWED=NO AICOM_TEAM_ID= > build/tests.log 2>&1 || true
           grep -E "error:|Test Case .*(passed|failed)|\*\* TEST" build/tests.log | cut -c1-300 | tail -40
-          for t in $(grep -oE "func test[A-Za-z0-9_]+" AicomUITests/*.swift | awk '{print $2}'); do
-            grep -qE "Test Case .*$t\]' passed" build/tests.log || { echo "$t did not pass"; exit 1; }
-          done
+          grep -qE "Test Case .*${{ matrix.test }}\]' passed" build/tests.log || { echo "${{ matrix.test }} did not pass"; exit 1; }
       - name: Export screenshots
         if: always()
         run: |
@@ -91,7 +101,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-screenshots
+          name: ios-screenshots-${{ matrix.test }}
           path: |
             mobile/ios/build/shots
             mobile/ios/build/*.log
