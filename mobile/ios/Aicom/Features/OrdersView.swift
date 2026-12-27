@@ -61,7 +61,7 @@ struct OrderRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.s1) {
             HStack(alignment: .firstTextBaseline) {
-                Text("#\(order.number)").font(Theme.bodyStrong()).foregroundStyle(Theme.text)
+                Text(verbatim: "#\(order.number)").font(Theme.bodyStrong()).foregroundStyle(Theme.text)
                 Text(order.storeName).font(Theme.small()).foregroundStyle(Theme.subtle).lineLimit(1)
                 Spacer()
                 Text(Money.format(order.totalMinor, order.currency)).font(Theme.bodyStrong()).foregroundStyle(Theme.text)
