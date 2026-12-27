@@ -155,12 +155,12 @@ jobs:
         run: python3 scripts/asc-certs.py snapshot build-certs.json || true
       - name: Generate project
         run: brew install xcodegen >/dev/null && xcodegen generate
-      - name: Archive (signed, automatic signing via API key)
+      - name: Archive (signed at export)
         run: |
           set -o pipefail
+          # Without a development certificate (the account allows only a few): the export signs with Apple's cloud certificate.
           xcodebuild archive -project Aicom.xcodeproj -scheme Aicom -configuration Release -destination "generic/platform=iOS" \
-            -archivePath build/Aicom.xcarchive -allowProvisioningUpdates \
-            -authenticationKeyPath ~/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            -archivePath build/Aicom.xcarchive CODE_SIGNING_ALLOWED=NO \
             AICOM_TEAM_ID="$APPLE_TEAM_ID" AICOM_HOST="$AICOM_HOST" CURRENT_PROJECT_VERSION="${{ github.run_number }}" | xcbeautify
       - name: Check the archived app's SDK
         run: bash scripts/check-archive-sdk.sh build/Aicom.xcarchive
