@@ -46,8 +46,14 @@ final class FlowTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
     }
 
+    /// On a busy build machine the first tap can land while the screen still moves: tap again until the keyboard is there.
     private func type(_ e: XCUIElement, _ text: String) {
-        e.tap()
+        waitFor(e)
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<4 {
+            e.tap()
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: focused, object: e)], timeout: 5) == .completed { break }
+        }
         e.typeText(text)
     }
 
